@@ -596,17 +596,31 @@ function toggleDeliveryProductType() {
   const form = qs("#deliveryNoteForm");
   if (!form) return;
   const isCovers = form.product_type.value === "غطيان";
-  const isGeneral = !isCovers && form.design_id.value === "__general";
+  const isKiloOnly = ["ورق", "طباعة"].includes(form.product_type.value);
+  const supportsGeneral = form.product_type.value === "كوبايات - علب";
+  const generalOption = Array.from(form.design_id.options).find((option) => option.value === "__general");
+  if (generalOption) {
+    generalOption.disabled = !supportsGeneral;
+    generalOption.hidden = !supportsGeneral;
+  }
+  if (!supportsGeneral && form.design_id.value === "__general") form.design_id.value = "";
+  refreshSearchableSelect(form.design_id, false);
+  const isGeneral = supportsGeneral && form.design_id.value === "__general";
   qs("#deliveryDesignWrap").classList.toggle("hidden", isCovers);
   qs("#deliveryRequiredQuantityWrap").classList.toggle("hidden", !isCovers);
   qs("#deliveryGeneralPriceTypeWrap").classList.toggle("hidden", !isGeneral);
   qs("#deliveryGeneralUnitPriceWrap").classList.toggle("hidden", !isGeneral);
-  qs("#deliveryQuantityLegend").textContent = isCovers ? "الكمية المسلمة الآن" : "العدد";
+  qs("#deliveryQuantityLegend").textContent = isCovers ? "الكمية المسلمة الآن" : isKiloOnly ? "الوزن بالكيلو" : "العدد";
   form.design_id.required = !isCovers;
   form.required_quantity_amount.required = isCovers;
   form.general_price_type.required = isGeneral;
   form.general_unit_price.required = isGeneral;
   form.quantity_amount.min = isCovers ? "0" : "0.01";
+  const kiloRadio = form.querySelector('input[name="quantity_unit"][value="كيلو"]');
+  const cartonRadio = form.querySelector('input[name="quantity_unit"][value="كرتونه"]');
+  if (isKiloOnly) kiloRadio.checked = true;
+  cartonRadio.disabled = isKiloOnly;
+  cartonRadio.closest("label").classList.toggle("muted", isKiloOnly);
   if (isCovers) form.design_id.value = "";
   else form.required_quantity_amount.value = "";
   if (!isGeneral) {
@@ -631,7 +645,7 @@ function saveVisibleDeliveryItem() {
     product_type: form.product_type.value,
     design_id: isCovers || isGeneral ? "" : form.design_id.value,
     size_id: form.size_id.value,
-    quantity_unit: form.quantity_unit.value,
+    quantity_unit: ["ورق", "طباعة"].includes(form.product_type.value) ? "كيلو" : form.quantity_unit.value,
     quantity_amount: form.quantity_amount.value,
     required_quantity_amount: isCovers ? form.required_quantity_amount.value : "",
     is_general: isGeneral,
@@ -717,6 +731,7 @@ function matchingSupplyOrders(note, item) {
     String(order.customer_id) === String(note.customer_id)
     && String(order.design_id || "") === String(item.design_id || "")
     && String(order.size_id || "") === String(item.size_id || "")
+    && (!["ورق", "طباعة"].includes(item.product_type) || order.quantity_unit === "كيلو")
   ));
 }
 

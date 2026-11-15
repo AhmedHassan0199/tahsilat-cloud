@@ -1325,13 +1325,14 @@ function deliveryNoteData(payload) {
 }
 
 function deliveryItemData(payload, index) {
+  const productType = ["كوبايات - علب", "غطيان", "ورق", "طباعة"].includes(payload.product_type) ? payload.product_type : "";
   return {
     source_item_id: Number(payload.source_item_id || 0) || null,
     line_no: index + 1,
-    product_type: ["كوبايات - علب", "غطيان"].includes(payload.product_type) ? payload.product_type : "",
+    product_type: productType,
     design_id: Number(payload.design_id || 0) || null,
     size_id: Number(payload.size_id || 0) || null,
-    quantity_unit: ["كيلو", "كرتونه"].includes(payload.quantity_unit) ? payload.quantity_unit : "كيلو",
+    quantity_unit: ["ورق", "طباعة"].includes(productType) ? "كيلو" : ["كيلو", "كرتونه"].includes(payload.quantity_unit) ? payload.quantity_unit : "كيلو",
     quantity_amount: Number(payload.quantity_amount || 0),
     required_quantity_amount: payload.required_quantity_amount === "" || payload.required_quantity_amount == null ? null : Number(payload.required_quantity_amount),
     is_general: truthy(payload.is_general) ? 1 : 0,
@@ -1369,6 +1370,7 @@ async function prepareDeliveryNote(env, request, user, payload, options = { trac
     const item = deliveryItemData(data.items[index], index);
     if (!item.product_type) throw new HttpError(`نوع الصنف مطلوب في السطر ${item.line_no}`, 400);
     if (item.product_type === "غطيان" && item.is_general) throw new HttpError(`جينيرال متاح للكوبايات والعلب فقط في السطر ${item.line_no}`, 400);
+    if (["ورق", "طباعة"].includes(item.product_type) && item.is_general) throw new HttpError(`جينيرال غير متاح للصنف ${item.product_type} في السطر ${item.line_no}`, 400);
     if (item.product_type !== "غطيان" && !item.is_general && !item.design_id) throw new HttpError(`التصميم مطلوب في السطر ${item.line_no}`, 400);
     if (item.is_general) {
       if (!["with_cover", "without_cover"].includes(item.general_price_type)) throw new HttpError(`نوع سعر جينيرال مطلوب في السطر ${item.line_no}`, 400);
@@ -2033,6 +2035,9 @@ async function prepareInvoice(env, payload, invoiceId = null) {
       if (Number(order.customer_id) !== Number(deliveryNote.customer_id)) throw new HttpError(`أمر التوريد لا يخص نفس العميل في السطر ${noteItem.line_no}`, 400);
       if (Number(order.design_id) !== Number(noteItem.design_id) || Number(order.size_id) !== Number(noteItem.size_id)) {
         throw new HttpError(`أمر التوريد لا يطابق التصميم والمقاس في السطر ${noteItem.line_no}`, 400);
+      }
+      if (["ورق", "طباعة"].includes(noteItem.product_type) && order.quantity_unit !== "كيلو") {
+        throw new HttpError(`أمر التوريد للصنف ${noteItem.product_type} يجب أن تكون وحدته كيلو في السطر ${noteItem.line_no}`, 400);
       }
       if (order.delivery_cost_party === "العميل") requiresDeliveryCharge = true;
       if (priceType === "with_cover") unitPrice = Number(order.price_with_cover || 0);
