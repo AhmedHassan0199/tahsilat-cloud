@@ -1591,6 +1591,10 @@ async function updateDeliveryNote(request, env, user, id) {
         if (order) supplyOrders.set(String(supplyOrderId), order);
       }
     }
+    const serialEligibleOrders = new Set();
+    for (const order of supplyOrders.values()) {
+      if (await shouldChargeSerialOnInvoice(env, order.id, linkedInvoice.id)) serialEligibleOrders.add(String(order.id));
+    }
     const customerChanged = Number(before.customer_id) !== Number(data.customer_id);
     const serialOrders = new Set();
     const syncedItems = data.items.map((item) => {
@@ -1607,7 +1611,7 @@ async function updateDeliveryNote(request, env, user, id) {
       const retainedSupplyOrderId = gift || item.is_general ? null : preservePrice ? Number(oldInvoiceItem.supply_order_id || 0) || null : null;
       const orderKey = String(retainedSupplyOrderId || "");
       const order = supplyOrders.get(orderKey);
-      const serial = gift || !order || serialOrders.has(orderKey)
+      const serial = gift || !order || !serialEligibleOrders.has(orderKey) || serialOrders.has(orderKey)
         ? { price: 0, colors: 0, total: 0 }
         : invoiceSerial(order);
       if (order) serialOrders.add(orderKey);
@@ -1645,7 +1649,12 @@ async function updateDeliveryNote(request, env, user, id) {
   await env.DB.batch(statements);
   await insertAudit(env, request, user, "UPDATE", "delivery_notes", id, before, data);
   if (linkedInvoice) {
+    const serialChanges = await normalizeSerialCharges(env, [...linkedInvoice.items,...syncedInvoice.items].map((item) => item.supply_order_id));
+    syncedInvoice = await invoiceWithItems(env, linkedInvoice.id);
     await insertAudit(env, request, user, "AUTO_SYNC", "invoices", linkedInvoice.id, linkedInvoice, syncedInvoice);
+    for (const change of serialChanges.filter((item) => Number(item.id) !== Number(linkedInvoice.id))) {
+      await insertAudit(env, request, user, "REASSIGN_SERIAL", "invoices", change.id, change.before, change.after);
+    }
   }
   return json({ ok: true, invoice_id: linkedInvoice?.id || null, requires_invoice_review: requiresInvoiceReview, invoice_total: syncedInvoice?.total ?? null });
 }
@@ -1895,6 +1904,72 @@ function invoiceSerial(order) {
   return { price, colors, total: price * colors };
 }
 
+async function shouldChargeSerialOnInvoice(env, supplyOrderId, invoiceId = null) {
+  if (!invoiceId) {
+    const existing = await env.DB.prepare(
+      `SELECT 1 FROM invoice_items WHERE supply_order_id=? LIMIT 1`
+    ).bind(supplyOrderId).first();
+    return !existing;
+  }
+  const earlier = await env.DB.prepare(
+    `SELECT 1
+     FROM invoices current_invoice
+     JOIN invoice_items other_item ON other_item.supply_order_id=?
+     JOIN invoices other_invoice ON other_invoice.id=other_item.invoice_id
+     WHERE current_invoice.id=? AND other_invoice.id<>current_invoice.id
+       AND (other_invoice.created_at<current_invoice.created_at
+         OR (other_invoice.created_at=current_invoice.created_at AND other_invoice.id<current_invoice.id))
+     LIMIT 1`
+  ).bind(supplyOrderId, invoiceId).first();
+  return !earlier;
+}
+
+async function normalizeSerialChargeForOrder(env, supplyOrderId) {
+  const order = await env.DB.prepare("SELECT * FROM supply_orders WHERE id=?").bind(supplyOrderId).first();
+  if (!order) return [];
+  const serial = invoiceSerial(order);
+  const linked = await env.DB.prepare(
+    `SELECT DISTINCT invoices.id,invoices.serial_total,invoices.total,invoices.collection_id
+     FROM invoice_items JOIN invoices ON invoices.id=invoice_items.invoice_id
+     WHERE invoice_items.supply_order_id=? ORDER BY invoices.created_at,invoices.id`
+  ).bind(supplyOrderId).all();
+  if (!linked.results.length) return [];
+  const ownerInvoiceId = linked.results[0].id;
+  const ownerItem = await env.DB.prepare(
+    "SELECT id FROM invoice_items WHERE invoice_id=? AND supply_order_id=? ORDER BY line_no,id LIMIT 1"
+  ).bind(ownerInvoiceId, supplyOrderId).first();
+  const statements = [env.DB.prepare(
+    "UPDATE invoice_items SET serial_color_price=0,serial_colors_count=0,serial_total=0 WHERE supply_order_id=?"
+  ).bind(supplyOrderId)];
+  if (ownerItem && serial.total > 0) statements.push(env.DB.prepare(
+    "UPDATE invoice_items SET serial_color_price=?,serial_colors_count=?,serial_total=? WHERE id=?"
+  ).bind(serial.price, serial.colors, serial.total, ownerItem.id));
+  await env.DB.batch(statements);
+  const changed = [];
+  for (const invoice of linked.results) {
+    const totals = await env.DB.prepare(
+      `SELECT invoices.subtotal,invoices.delivery_charge,COALESCE(SUM(invoice_items.serial_total),0) AS serial_total
+       FROM invoices LEFT JOIN invoice_items ON invoice_items.invoice_id=invoices.id
+       WHERE invoices.id=? GROUP BY invoices.id`
+    ).bind(invoice.id).first();
+    const serialTotal = currencyValue(totals?.serial_total || 0);
+    const total = currencyValue(Number(totals?.subtotal || 0) + Number(totals?.delivery_charge || 0) + serialTotal);
+    if (currencyValue(invoice.serial_total) === serialTotal && currencyValue(invoice.total) === total) continue;
+    await env.DB.prepare("UPDATE invoices SET serial_total=?,total=?,updated_at=? WHERE id=?").bind(serialTotal,total,nowIso(),invoice.id).run();
+    if (invoice.collection_id) await env.DB.prepare("UPDATE collections SET amount=?,updated_at=? WHERE id=?").bind(total,nowIso(),invoice.collection_id).run();
+    changed.push({ id:invoice.id, before:{ serial_total:invoice.serial_total,total:invoice.total }, after:{ serial_total:serialTotal,total } });
+  }
+  return changed;
+}
+
+async function normalizeSerialCharges(env, supplyOrderIds) {
+  const changes = [];
+  for (const supplyOrderId of new Set(supplyOrderIds.map(Number).filter(Boolean))) {
+    changes.push(...await normalizeSerialChargeForOrder(env, supplyOrderId));
+  }
+  return changes;
+}
+
 async function createInvoice(request, env, user) {
   const role = effectiveRole(user);
   if (!["admin", "invoice_issuer"].includes(role)) throw new HttpError("ليس لديك صلاحية لإصدار الفواتير", 403);
@@ -1907,8 +1982,13 @@ async function createInvoice(request, env, user) {
   ).bind(data.invoice_date, data.delivery_note_id, data.customer_id, data.customer_name, data.responsible, data.subtotal, data.serial_total, data.delivery_charge, data.total, data.note, user.id, now, now).run();
   const invoiceId = result.meta.last_row_id;
   await insertInvoiceItems(env, invoiceId, data.items);
-  await insertAudit(env, request, user, "INSERT", "invoices", invoiceId, null, data);
-  return json({ id: invoiceId, subtotal: data.subtotal, delivery_charge: data.delivery_charge, total: data.total });
+  const serialChanges = await normalizeSerialCharges(env, data.items.map((item) => item.supply_order_id));
+  const created = await invoiceWithItems(env, invoiceId);
+  await insertAudit(env, request, user, "INSERT", "invoices", invoiceId, null, created);
+  for (const change of serialChanges.filter((item) => Number(item.id) !== Number(invoiceId))) {
+    await insertAudit(env, request, user, "REASSIGN_SERIAL", "invoices", change.id, change.before, change.after);
+  }
+  return json({ id: invoiceId, subtotal: created.subtotal, delivery_charge: created.delivery_charge, total: created.total });
 }
 
 async function prepareInvoice(env, payload, invoiceId = null) {
@@ -1962,7 +2042,8 @@ async function prepareInvoice(env, payload, invoiceId = null) {
 
     const quantity = Number(noteItem.quantity_amount || 0);
     const lineTotal = quantity * unitPrice;
-    const serial = !order || serialOrders.has(String(order.id)) ? { price: 0, colors: 0, total: 0 } : invoiceSerial(order);
+    const chargeSerial = order && !serialOrders.has(String(order.id)) && await shouldChargeSerialOnInvoice(env, order.id, invoiceId);
+    const serial = chargeSerial ? invoiceSerial(order) : { price: 0, colors: 0, total: 0 };
     if (order) serialOrders.add(String(order.id));
     items.push({
       delivery_note_item_id: noteItem.id,
@@ -2038,8 +2119,13 @@ async function updateInvoice(request, env, user, id) {
   ).bind(data.invoice_date, data.delivery_note_id, data.customer_id, data.customer_name, data.responsible, data.subtotal, data.serial_total, data.delivery_charge, data.total, data.note, nowIso(), id).run();
   await env.DB.prepare("DELETE FROM invoice_items WHERE invoice_id = ?").bind(id).run();
   await insertInvoiceItems(env, id, data.items);
-  await insertAudit(env, request, user, "UPDATE", "invoices", id, before, data);
-  return json({ ok: true, total: data.total });
+  const serialChanges = await normalizeSerialCharges(env, [...before.items,...data.items].map((item) => item.supply_order_id));
+  const after = await invoiceWithItems(env, id);
+  await insertAudit(env, request, user, "UPDATE", "invoices", id, before, after);
+  for (const change of serialChanges.filter((item) => Number(item.id) !== Number(id))) {
+    await insertAudit(env, request, user, "REASSIGN_SERIAL", "invoices", change.id, change.before, change.after);
+  }
+  return json({ ok: true, total: after.total });
 }
 
 async function deleteInvoice(env, user, id) {
@@ -2052,9 +2138,12 @@ async function deleteInvoice(env, user, id) {
   const linkedDiscount=await env.DB.prepare("SELECT id FROM customer_discounts WHERE invoice_id=? LIMIT 1").bind(id).first();
   if(linkedDiscount)throw new HttpError("لا يمكن حذف فاتورة مرتبطة بخصم",409);
   assertRecordNotArchived(before, "invoice_date");
+  const serialOrderIds = before.items.filter((item) => Number(item.serial_total || 0) > 0).map((item) => item.supply_order_id);
   await env.DB.prepare("DELETE FROM invoice_items WHERE invoice_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM invoices WHERE id = ?").bind(id).run();
+  const serialChanges = await normalizeSerialCharges(env, serialOrderIds);
   await insertAudit(env, null, user, "DELETE", "invoices", id, before, null);
+  for (const change of serialChanges) await insertAudit(env, null, user, "REASSIGN_SERIAL", "invoices", change.id, change.before, change.after);
   return json({ ok: true });
 }
 
