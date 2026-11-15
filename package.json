@@ -5,11 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "check": "node --check src/worker.js && wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "test": "npm run check",
+    "deploy": "node scripts/guard-production-deploy.mjs",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production:ci": "node scripts/guard-production-deploy.mjs --execute",
     "db:migrate:local": "wrangler d1 migrations apply tahsilat-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply tahsilat-db --remote"
+    "db:migrate:staging": "wrangler d1 migrations apply DB --env staging --remote",
+    "db:migrate:production:ci": "node scripts/guard-production-migrate.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "4.162.0"
   }
 }

@@ -17,13 +17,16 @@ const CRC32_TABLE = Array.from({ length: 256 }, (_, index) => {
 
 export default {
   async fetch(request, env) {
+    const requestId = request.headers.get("cf-ray") || crypto.randomUUID();
     try {
       const url = new URL(request.url);
+      console.log({ event: "request", requestId, method: request.method, path: url.pathname, environment: env.ENVIRONMENT, deployment: env.DEPLOYMENT_GIT_SHA });
       if (url.pathname.startsWith("/api/")) {
         return await handleApi(request, env, url);
       }
       return env.ASSETS.fetch(request);
     } catch (error) {
+      console.error({ event: "request_error", requestId, message: error?.message || "Unexpected error", stack: error?.stack, environment: env.ENVIRONMENT, deployment: env.DEPLOYMENT_GIT_SHA });
       return json({ error: error.message || "Unexpected error" }, error.status || 500);
     }
   },
@@ -194,20 +197,13 @@ function redirect(location, headers = {}) {
 }
 
 async function health(env) {
-  const checks = {};
-  checks.users = await env.DB.prepare("SELECT COUNT(*) AS count FROM users").first();
-  checks.sessions = await env.DB.prepare("SELECT COUNT(*) AS count FROM sessions").first();
-  checks.collections = await env.DB.prepare("SELECT COUNT(*) AS count FROM collections").first();
-  checks.customers = await env.DB.prepare("SELECT COUNT(*) AS count FROM customers").first().catch(() => ({ count: "migration_needed" }));
-  checks.custody_holders = await env.DB.prepare("SELECT COUNT(*) AS count FROM custody_holders").first().catch(() => ({ count: "migration_needed" }));
-  checks.supply_orders = await env.DB.prepare("SELECT COUNT(*) AS count FROM supply_orders").first().catch(() => ({ count: "migration_needed" }));
-  checks.delivery_notes = await env.DB.prepare("SELECT COUNT(*) AS count FROM delivery_notes").first().catch(() => ({ count: "migration_needed" }));
-  checks.invoices = await env.DB.prepare("SELECT COUNT(*) AS count FROM invoices").first().catch(() => ({ count: "migration_needed" }));
-  checks.transfers = await env.DB.prepare("SELECT COUNT(*) AS count FROM transfers").first().catch(() => ({ count: "migration_needed" }));
-  checks.expense_accounts = await env.DB.prepare("SELECT COUNT(*) AS count FROM expense_accounts").first().catch(() => ({ count: "migration_needed" }));
-  checks.payment_methods = await env.DB.prepare("SELECT COUNT(*) AS count FROM payment_methods").first();
-  checks.admin = await env.DB.prepare("SELECT id, username, role, active FROM users WHERE username = 'admin'").first();
-  return json({ ok: true, checks });
+  await env.DB.prepare("SELECT 1 AS ok").first();
+  return json({
+    ok: true,
+    environment: env.ENVIRONMENT || "unknown",
+    deployment: env.DEPLOYMENT_GIT_SHA || "unknown",
+    timestamp: new Date().toISOString(),
+  });
 }
 
 function json(data, status = 200, extraHeaders = {}) {

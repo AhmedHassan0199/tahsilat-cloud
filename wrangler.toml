@@ -1,6 +1,12 @@
 name = "tahsilat-system"
 main = "src/worker.js"
-compatibility_date = "2026-06-30"
+compatibility_date = "2026-11-16"
+compatibility_flags = ["nodejs_compat"]
+upload_source_maps = true
+
+[vars]
+ENVIRONMENT = "production"
+DEPLOYMENT_GIT_SHA = "local"
 
 [assets]
 directory = "./public"
@@ -10,3 +16,35 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "tahsilat-db"
 database_id = "7f3509ae-f3ab-41fc-97bf-65543974d081"
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
+[env.staging]
+name = "tahsilat-system-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+DEPLOYMENT_GIT_SHA = "local"
+
+[env.staging.assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "tahsilat-db-staging"
+database_id = "5de732ec-1bad-4720-8f87-f697d74487e0"
+
+[env.staging.observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[env.staging.observability.traces]
+enabled = true
+head_sampling_rate = 1

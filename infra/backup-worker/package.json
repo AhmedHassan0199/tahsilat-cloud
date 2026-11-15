@@ -1,0 +1,12 @@
+{
+  "name": "tahsilat-d1-backup",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node --check src/index.js && wrangler deploy --dry-run --outdir .wrangler/dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "4.162.0"
+  }
+}

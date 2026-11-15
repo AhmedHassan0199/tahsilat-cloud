@@ -1,0 +1,33 @@
+name: Deploy Staging
+
+on:
+  push:
+    branches: [production-updates-2026-07-20]
+  workflow_dispatch:
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run db:migrate:staging
+      - run: npx wrangler deploy --env staging --var ENVIRONMENT:staging --var DEPLOYMENT_GIT_SHA:${{ github.sha }}
+      - name: Smoke test
+        run: node scripts/smoke-test.mjs "https://tahsilat-system-staging.tahsilat-epc.workers.dev" "${{ github.sha }}"
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

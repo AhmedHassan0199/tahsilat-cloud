@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "tahsilat-d1-backup",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "vars": {
+    "ACCOUNT_ID": "443382af4129b21bbcec59fd3b1f3555",
+    "DATABASE_ID": "7f3509ae-f3ab-41fc-97bf-65543974d081"
+  },
+  "workflows": [
+    {
+      "name": "tahsilat-d1-daily-backup",
+      "binding": "BACKUP_WORKFLOW",
+      "class_name": "D1BackupWorkflow",
+      "schedules": ["0 22 * * *"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BACKUP_BUCKET",
+      "bucket_name": "tahsilat-d1-backups"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true, "head_sampling_rate": 1 }
+  }
+}
