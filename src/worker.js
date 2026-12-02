@@ -659,14 +659,12 @@ function filters(url, kind) {
     binds.push(`%${q}%`, `%${q}%`);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const limit = Math.min(Number(url.searchParams.get("limit") || 300), 2000);
-  binds.push(limit);
   return { where, binds };
 }
 
 async function listCollections(env, url) {
   const { where, binds } = filters(url, "collections");
-  const result = await env.DB.prepare(`SELECT * FROM collections ${where} ORDER BY COALESCE(entry_date, '') DESC, id DESC LIMIT ?`)
+  const result = await env.DB.prepare(`SELECT * FROM collections ${where} ORDER BY COALESCE(entry_date, '') DESC, id DESC`)
     .bind(...binds)
     .all();
   return json({ items: result.results });
@@ -1021,8 +1019,7 @@ async function listSupplyOrders(env, url) {
       `SELECT supply_orders.*, users.display_name AS created_by_name
        FROM supply_orders
        LEFT JOIN users ON users.id = supply_orders.created_by
-       ORDER BY COALESCE(order_date, '') DESC, supply_orders.id DESC
-       LIMIT 300`
+       ORDER BY COALESCE(order_date, '') DESC, supply_orders.id DESC`
     ).all();
   }
   return json({ items: result.results });
@@ -1249,8 +1246,7 @@ async function listDeliveryNotes(env, user) {
      LEFT JOIN delivery_note_items ON delivery_note_items.delivery_note_id = delivery_notes.id
      LEFT JOIN users ON users.id = delivery_notes.created_by
      GROUP BY delivery_notes.id
-     ORDER BY COALESCE(delivery_date, '') DESC, delivery_notes.id DESC
-     LIMIT 300`
+     ORDER BY COALESCE(delivery_date, '') DESC, delivery_notes.id DESC`
   ).all();
   const items = await env.DB.prepare(
     `SELECT delivery_note_items.*
@@ -2191,7 +2187,7 @@ async function listSalesReturns(env) {
      FROM sales_returns
      LEFT JOIN users ON users.id=sales_returns.created_by
      LEFT JOIN sales_return_items ON sales_return_items.return_id=sales_returns.id
-     GROUP BY sales_returns.id ORDER BY sales_returns.return_date DESC,sales_returns.id DESC LIMIT 300`
+     GROUP BY sales_returns.id ORDER BY sales_returns.return_date DESC,sales_returns.id DESC`
   ).all();
   const items = await env.DB.prepare("SELECT * FROM sales_return_items ORDER BY return_id DESC,line_no").all();
   const byReturn = new Map();
@@ -2329,7 +2325,7 @@ async function listCustomerDiscounts(env) {
     invoices.total AS invoice_total,invoices.invoice_date
     FROM customer_discounts LEFT JOIN users ON users.id=customer_discounts.created_by
     JOIN invoices ON invoices.id=customer_discounts.invoice_id
-    ORDER BY customer_discounts.discount_date DESC,customer_discounts.id DESC LIMIT 500`).all();
+    ORDER BY customer_discounts.discount_date DESC,customer_discounts.id DESC`).all();
   return json({items:result.results});
 }
 
@@ -2717,7 +2713,7 @@ async function updateCollection(request, env, user, id) {
 
 async function listExpenses(env, url) {
   const { where, binds } = filters(url, "expenses");
-  const result = await env.DB.prepare(`SELECT * FROM expenses ${where} ORDER BY COALESCE(entry_date, '') DESC, id DESC LIMIT ?`)
+  const result = await env.DB.prepare(`SELECT * FROM expenses ${where} ORDER BY COALESCE(entry_date, '') DESC, id DESC`)
     .bind(...binds)
     .all();
   return json({ items: result.results });
@@ -3353,8 +3349,7 @@ async function listTransfers(env) {
     `SELECT transfers.*, users.display_name AS created_by_name
      FROM transfers
      LEFT JOIN users ON users.id = transfers.created_by
-     ORDER BY COALESCE(entry_date, '') DESC, id DESC
-     LIMIT 500`
+     ORDER BY COALESCE(entry_date, '') DESC, id DESC`
   ).all();
   return json({ items: result.results });
 }
@@ -3399,7 +3394,7 @@ async function updateTransfer(request, env, user, id) {
 
 async function auditLog(env, user) {
   if (!["admin", "viewer"].includes(effectiveRole(user))) throw new HttpError("Admins and viewers only", 403);
-  const result = await env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300").all();
+  const result = await env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC").all();
   return json({ items: result.results });
 }
 
