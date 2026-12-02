@@ -1242,6 +1242,7 @@ async function resolveLookup(env, request, user, tableName, id, newName, errorMe
 async function listDeliveryNotes(env, user) {
   const result = await env.DB.prepare(
     `SELECT delivery_notes.*, users.display_name AS created_by_name,
+            EXISTS(SELECT 1 FROM invoices WHERE invoices.delivery_note_id = delivery_notes.id) AS has_invoice,
             COUNT(delivery_note_items.id) AS item_count,
             COALESCE(SUM(delivery_note_items.quantity_amount), 0) AS total_quantity
      FROM delivery_notes
@@ -1681,8 +1682,7 @@ async function listInvoices(env) {
      LEFT JOIN users ON users.id = invoices.created_by
      WHERE invoices.invoice_date >= ?
      GROUP BY invoices.id
-     ORDER BY COALESCE(invoice_date, '') DESC, invoices.id DESC
-     LIMIT 300`
+     ORDER BY COALESCE(invoice_date, '') DESC, invoices.id DESC`
   ).bind(ACCOUNTING_START_DATE).all();
   const items = await env.DB.prepare(
     `SELECT invoice_items.*

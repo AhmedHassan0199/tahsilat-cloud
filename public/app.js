@@ -712,11 +712,10 @@ function fillInvoiceDeliverySelect() {
   const current = select.value;
   const editingInvoiceId = qs('#invoiceForm input[name="id"]')?.value || "";
   const editingInvoice = state.invoices.find((invoice) => String(invoice.id) === String(editingInvoiceId));
-  const invoiced = new Set(state.invoices.map((invoice) => String(invoice.delivery_note_id)));
   select.innerHTML = `<option value="">اختر إذن التسليم</option>`;
   state.deliveryNotes.forEach((note) => {
     if (isArchivedDate(note.delivery_date)) return;
-    if (invoiced.has(String(note.id)) && String(note.id) !== String(editingInvoice?.delivery_note_id || "")) return;
+    if (note.has_invoice && String(note.id) !== String(editingInvoice?.delivery_note_id || "")) return;
     const option = document.createElement("option");
     option.value = note.id;
     option.textContent = `#${note.id} - ${note.customer_name} - ${note.delivery_date || ""}`;
